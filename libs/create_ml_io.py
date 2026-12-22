@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 # -*- coding: utf8 -*-
 import json
-from pathlib import Path
+import os
 
 from libs.constants import DEFAULT_ENCODING
-import os
+from libs.files import read_text, write_text
 
 JSON_EXT = '.json'
 ENCODE_METHOD = DEFAULT_ENCODING
@@ -24,9 +24,7 @@ class CreateMLWriter:
 
     def write(self):
         if os.path.isfile(self.output_file):
-            with open(self.output_file, "r") as file:
-                input_data = file.read()
-                output_dict = json.loads(input_data)
+            output_dict = json.loads(read_text(self.output_file))
         else:
             output_dict = []
 
@@ -68,7 +66,7 @@ class CreateMLWriter:
         if not exists:
             output_dict.append(output_image_dict)
 
-        Path(self.output_file).write_text(json.dumps(output_dict), ENCODE_METHOD)
+        write_text(self.output_file, json.dumps(output_dict))
 
     def calculate_coordinates(self, x1, x2, y1, y2):
         if x1 < x2:
@@ -99,25 +97,17 @@ class CreateMLReader:
         self.shapes = []
         self.verified = False
         self.filename = os.path.basename(file_path)
-        try:
-            self.parse_json()
-        except ValueError:
-            print("JSON decoding failed")
+        self.parse_json()
 
     def parse_json(self):
-        with open(self.json_path, "r") as file:
-            input_data = file.read()
-
         # Returns a list
-        output_list = json.loads(input_data)
-
-        if output_list:
-            self.verified = output_list[0].get("verified", False)
+        output_list = json.loads(read_text(self.json_path))
 
         if len(self.shapes) > 0:
             self.shapes = []
         for image in output_list:
             if image["image"] == self.filename:
+                self.verified = image.get("verified", False)
                 for shape in image["annotations"]:
                     self.add_shape(shape["label"], shape["coordinates"])
 
@@ -129,7 +119,7 @@ class CreateMLReader:
         y_max = bnd_box["y"] + (bnd_box["height"] / 2)
 
         points = [(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)]
-        self.shapes.append((label, points, None, None, True))
+        self.shapes.append((label, points, None, None, False))
 
     def get_shapes(self):
         return self.shapes

@@ -1,178 +1,62 @@
-.. image:: /readme/images/labelimg.png
-        :target: https://github.com/heartexlabs/label-studio
-
-Label Studio is a modern, multi-modal data annotation tool
-=======
-
-LabelImg, the popular image annotation tool created by Tzutalin with the help of dozens contributors, is no longer actively being developed and has become part of the Label Studio community. Check out `Label Studio <https://github.com/heartexlabs/label-studio>`__, the most flexible open source data labeling tool for images, text, hypertext, audio, video and time-series data. `Install <https://labelstud.io/guide/install.html>`__ Label Studio and join the `slack community <https://label-studio.slack.com/>`__ to get started.
-
-.. image:: /readme/images/label-studio-1-6-player-screenshot.png
-        :target: https://github.com/heartexlabs/label-studio
-
-About LabelImg
+LabelImg
 ========
 
-.. image:: https://img.shields.io/pypi/v/labelimg.svg
-        :target: https://pypi.python.org/pypi/labelimg
+.. image:: https://github.com/z00mggwp/labelImg/actions/workflows/ci.yml/badge.svg
+        :target: https://github.com/z00mggwp/labelImg/actions/workflows/ci.yml
 
-.. image:: https://img.shields.io/github/workflow/status/tzutalin/labelImg/Package?style=for-the-badge
-        :alt: GitHub Workflow Status
+Draw boxes on images and save them for YOLO, Pascal VOC or CreateML.
 
-.. image:: https://img.shields.io/badge/lang-en-blue.svg
-        :target: https://github.com/tzutalin/labelImg
+.. image:: /readme/images/screen.png
+     :alt: LabelImg with a street picture, two cars and a tree in boxes
 
-.. image:: https://img.shields.io/badge/lang-zh-green.svg
-        :target: https://github.com/tzutalin/labelImg/blob/master/readme/README.zh.rst
+This is a maintained fork of `LabelImg <https://github.com/HumanSignal/labelImg>`__ by Tzutalin, which is archived. It keeps the same files, keys and settings, and fixes what people report most:
 
-.. image:: https://img.shields.io/badge/lang-jp-green.svg
-        :target: https://github.com/tzutalin/labelImg/blob/master/readme/README.jp.rst
+- **It no longer closes while you draw.** The last version on PyPI (1.8.6) ends with ``TypeError: ... unexpected type 'float'`` on Python 3.10 and newer.
+- **It no longer spoils your labels.** Saving in YOLO format used to replace ``classes.txt``, clicking another image dropped unsaved boxes, and a label file with an error in it was shown as empty and then replaced.
+- **It installs without extra steps.** No ``pyrcc5``, no "No module named libs.resources".
 
-LabelImg is a graphical image annotation tool.
-
-It is written in Python and uses Qt for its graphical interface.
-
-Annotations are saved as XML files in PASCAL VOC format, the format used
-by `ImageNet <http://www.image-net.org/>`__.  Besides, it also supports YOLO and CreateML formats.
-
-.. image:: https://raw.githubusercontent.com/tzutalin/labelImg/master/demo/demo3.jpg
-     :alt: Demo Image
-
-.. image:: https://raw.githubusercontent.com/tzutalin/labelImg/master/demo/demo.jpg
-     :alt: Demo Image
-
-`Watch a demo video <https://youtu.be/p0nR2YsCY_U>`__
+All changes are in `HISTORY.rst <HISTORY.rst>`__. If you need polygons, text, audio or work in a team, look at `Label Studio <https://github.com/HumanSignal/label-studio>`__, which the original authors recommend.
 
 Installation
-------------------
-
-Get from PyPI but only python3.0 or above
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-This is the simplest (one-command) install method on modern Linux distributions such as Ubuntu and Fedora.
-
-.. code:: shell
-
-    pip3 install labelImg
-    labelImg
-    labelImg [IMAGE_PATH] [PRE-DEFINED CLASS FILE]
-
-
-Build from source
-~~~~~~~~~~~~~~~~~
-
-Linux/Ubuntu/Mac requires at least `Python
-2.6 <https://www.python.org/getit/>`__ and has been tested with `PyQt
-4.8 <https://www.riverbankcomputing.com/software/pyqt/intro>`__. However, `Python
-3 or above <https://www.python.org/getit/>`__ and  `PyQt5 <https://pypi.org/project/PyQt5/>`__ are strongly recommended.
-
-
-Ubuntu Linux
-^^^^^^^^^^^^
-
-Python 3 + Qt5
-
-.. code:: shell
-
-    sudo apt-get install pyqt5-dev-tools
-    sudo pip3 install -r requirements/requirements-linux-python3.txt
-    make qt5py3
-    python3 labelImg.py
-    python3 labelImg.py [IMAGE_PATH] [PRE-DEFINED CLASS FILE]
-
-macOS
-^^^^^
-
-Python 3 + Qt5
-
-.. code:: shell
-
-    brew install qt  # Install qt-5.x.x by Homebrew
-    brew install libxml2
-
-    or using pip
-
-    pip3 install pyqt5 lxml # Install qt and lxml by pip
-
-    make qt5py3
-    python3 labelImg.py
-    python3 labelImg.py [IMAGE_PATH] [PRE-DEFINED CLASS FILE]
-
-
-Python 3 Virtualenv (Recommended)
-
-Virtualenv can avoid a lot of the QT / Python version issues
-
-.. code:: shell
-
-    brew install python3
-    pip3 install pipenv
-    pipenv run pip install pyqt5==5.15.2 lxml
-    pipenv run make qt5py3
-    pipenv run python3 labelImg.py
-    [Optional] rm -rf build dist; pipenv run python setup.py py2app -A;mv "dist/labelImg.app" /Applications
-
-Note: The Last command gives you a nice .app file with a new SVG Icon in your /Applications folder. You can consider using the script: build-tools/build-for-macos.sh
-
+------------
 
 Windows
-^^^^^^^
+~~~~~~~
 
-Install `Python <https://www.python.org/downloads/windows/>`__,
-`PyQt5 <https://www.riverbankcomputing.com/software/pyqt/download5>`__
-and `install lxml <http://lxml.de/installation.html>`__.
+Download ``labelImg-windows.exe`` from `Releases <https://github.com/z00mggwp/labelImg/releases>`__ and start it. Windows may warn that it does not know the program, because it is not signed.
 
-Open cmd and go to the `labelImg <#labelimg>`__ directory
+Linux
+~~~~~
+
+Download ``labelImg-linux`` from `Releases <https://github.com/z00mggwp/labelImg/releases>`__, or use pip.
 
 .. code:: shell
 
-    pyrcc4 -o libs/resources.py resources.qrc
-    For pyqt5, pyrcc5 -o libs/resources.py resources.qrc
+    chmod +x labelImg-linux
+    ./labelImg-linux
 
+With Python (also macOS)
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Python 3.8 or newer. ``pip install labelImg`` without the address gives you the old version.
+
+.. code:: shell
+
+    pip install "git+https://github.com/z00mggwp/labelImg"
+    labelImg
+    labelImg [IMAGE_FOLDER] [CLASS_FILE] [SAVE_FOLDER]
+
+From source
+~~~~~~~~~~~
+
+.. code:: shell
+
+    git clone https://github.com/z00mggwp/labelImg
+    cd labelImg
+    pip install pyqt5 lxml
     python labelImg.py
-    python labelImg.py [IMAGE_PATH] [PRE-DEFINED CLASS FILE]
 
-If you want to package it into a separate EXE file
-
-.. code:: shell
-
-    Install pyinstaller and execute:
-
-    pip install pyinstaller
-    pyinstaller --hidden-import=pyqt5 --hidden-import=lxml -F -n "labelImg" -c labelImg.py -p ./libs -p ./
-
-Windows + Anaconda
-^^^^^^^^^^^^^^^^^^
-
-Download and install `Anaconda <https://www.anaconda.com/download/#download>`__ (Python 3+)
-
-Open the Anaconda Prompt and go to the `labelImg <#labelimg>`__ directory
-
-.. code:: shell
-
-    conda install pyqt=5
-    conda install -c anaconda lxml
-    pyrcc5 -o libs/resources.py resources.qrc
-    python labelImg.py
-    python labelImg.py [IMAGE_PATH] [PRE-DEFINED CLASS FILE]
-
-Use Docker
-~~~~~~~~~~~~~~~~~
-.. code:: shell
-
-    docker run -it \
-    --user $(id -u) \
-    -e DISPLAY=unix$DISPLAY \
-    --workdir=$(pwd) \
-    --volume="/home/$USER:/home/$USER" \
-    --volume="/etc/group:/etc/group:ro" \
-    --volume="/etc/passwd:/etc/passwd:ro" \
-    --volume="/etc/shadow:/etc/shadow:ro" \
-    --volume="/etc/sudoers.d:/etc/sudoers.d:ro" \
-    -v /tmp/.X11-unix:/tmp/.X11-unix \
-    tzutalin/py2qt4
-
-    make qt4py2;./labelImg.py
-
-You can pull the image which has all of the installed and required dependencies. `Watch a demo video <https://youtu.be/nw1GexJzbCI>`__
+After a change in ``resources``, run ``make qt5py3``. The tests: ``python -m unittest discover tests``.
 
 
 Usage
@@ -181,7 +65,7 @@ Usage
 Steps (PascalVOC)
 ~~~~~~~~~~~~~~~~~
 
-1. Build and launch using the instructions above.
+1. Start the program.
 2. Click 'Change default saved annotation folder' in Menu/File
 3. Click 'Open Dir'
 4. Click 'Create RectBox'
@@ -198,7 +82,7 @@ Steps (YOLO)
 
 1. In ``data/predefined_classes.txt`` define the list of classes that will be used for your training.
 
-2. Build and launch using the instructions above.
+2. Start the program.
 
 3. Right below "Save" button in the toolbar, click "PascalVOC" button to switch to YOLO format.
 
@@ -208,18 +92,16 @@ A txt file of YOLO format will be saved in the same folder as your image with sa
 
 Note:
 
-- Your label list shall not change in the middle of processing a list of images. When you save an image, classes.txt will also get updated, while previous annotations will not be updated.
-
-- You shouldn't use "default class" function when saving to YOLO format, it will not be referred.
+- The line number in "classes.txt" is the number in the label files. LabelImg keeps the file that is in the folder and adds new names at the end. If you change the order by hand, all label files change their meaning.
 
 - When saving as YOLO format, "difficult" flag is discarded.
 
 Create pre-defined classes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-You can edit the
-`data/predefined\_classes.txt <https://github.com/tzutalin/labelImg/blob/master/data/predefined_classes.txt>`__
-to load pre-defined classes
+Write one name on each line of a text file and pass it: ``labelImg IMAGE_FOLDER my_classes.txt``.
+
+The programs from the release page also read ``data/predefined_classes.txt`` in the folder they are in. A folder that already has a ``classes.txt`` with YOLO labels uses that one.
 
 Annotation visualization
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -287,31 +169,11 @@ In case there are issues with loading the classes, you can either:
 How to contribute
 ~~~~~~~~~~~~~~~~~
 
-Send a pull request
+Issues and pull requests are welcome. Say which system and which version you use. For a bug that loses or changes labels, a small image with its label file helps the most.
 
 License
 ~~~~~~~
-`Free software: MIT license <https://github.com/tzutalin/labelImg/blob/master/LICENSE>`_
+
+`MIT <LICENSE>`__. Created by Tzutalin with the help of dozens of contributors.
 
 Citation: Tzutalin. LabelImg. Git code (2015). https://github.com/tzutalin/labelImg
-
-Related and additional tools
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-1. `Label Studio <https://github.com/heartexlabs/label-studio>`__ to label images, text, audio, video and time-series data for machine learning and AI
-2. `ImageNet Utils <https://github.com/tzutalin/ImageNet_Utils>`__ to
-   download image, create a label text for machine learning, etc
-3. `Use Docker to run labelImg <https://hub.docker.com/r/tzutalin/py2qt4>`__
-4. `Generating the PASCAL VOC TFRecord files <https://github.com/tensorflow/models/blob/4f32535fe7040bb1e429ad0e3c948a492a89482d/research/object_detection/g3doc/preparing_inputs.md#generating-the-pascal-voc-tfrecord-files>`__
-5. `App Icon based on Icon by Nick Roach (GPL) <https://www.elegantthemes.com/>`__
-6. `Setup python development in vscode <https://tzutalin.blogspot.com/2019/04/set-up-visual-studio-code-for-python-in.html>`__
-7. `The link of this project on iHub platform <https://code.ihub.org.cn/projects/260/repository/labelImg>`__
-8. `Convert annotation files to CSV format or format for Google Cloud AutoML <https://github.com/tzutalin/labelImg/tree/master/tools>`__
-
-
-
-Stargazers over time
-~~~~~~~~~~~~~~~~~~~~
-
-.. image:: https://starchart.cc/tzutalin/labelImg.svg
-

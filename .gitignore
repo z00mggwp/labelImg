@@ -1,5 +1,4 @@
 resources/icons/.DS_Store
-resources.py
 labelImg.egg-info*
 
 *.pyc
@@ -16,6 +15,7 @@ cscope*
 *.pkl
 Pipfile
 *.xml
+tests/tests.json
 
 # MacOS System-Generated
 .DS_Store

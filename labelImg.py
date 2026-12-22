@@ -1,12 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 import argparse
-import codecs
 import os.path
 import platform
 import shutil
 import sys
+import traceback
 import webbrowser as wb
+from collections import Counter
 from functools import partial
 
 try:
@@ -41,14 +42,16 @@ from libs.labelFile import LabelFile, LabelFileError, LabelFileFormat
 from libs.toolBar import ToolBar
 from libs.pascal_voc_io import PascalVocReader
 from libs.pascal_voc_io import XML_EXT
-from libs.yolo_io import YoloReader
+from libs.yolo_io import YoloReader, read_classes
 from libs.yolo_io import TXT_EXT
 from libs.create_ml_io import CreateMLReader
 from libs.create_ml_io import JSON_EXT
+from libs.files import keep_copy
 from libs.ustr import ustr
 from libs.hashableQListWidgetItem import HashableQListWidgetItem
 
 __appname__ = 'labelImg'
+__website__ = 'https://github.com/z00mggwp/labelImg'
 
 
 class WindowMixin(object):
@@ -90,11 +93,16 @@ class MainWindow(QMainWindow, WindowMixin):
 
         # Save as Pascal voc xml
         self.default_save_dir = default_save_dir
+        # Opening a folder moves the annotations there, unless a person chose where they go
+        self.save_dir_chosen = default_save_dir is not None
+        # An annotation file with an error in it. It is kept as .bak when it would be replaced.
+        self.unreadable_file = None
         self.label_file_format = settings.get(SETTING_LABEL_FILE_FORMAT, LabelFileFormat.PASCAL_VOC)
 
         # For loading all image under a directory
         self.m_img_list = []
         self.dir_name = None
+        self.same_names = Counter()
         self.label_hist = []
         self.last_open_dir = None
         self.cur_img_idx = 0
@@ -113,6 +121,7 @@ class MainWindow(QMainWindow, WindowMixin):
         if self.label_hist:
             self.default_label = self.label_hist[0]
         else:
+            self.default_label = None
             print("Not find:/data/predefined_classes.txt (optional)")
 
         # Main widgets and related state.
@@ -415,7 +424,7 @@ class MainWindow(QMainWindow, WindowMixin):
         self.auto_saving.setChecked(settings.get(SETTING_AUTO_SAVE, False))
         # Sync single class mode from PR#106
         self.single_class_mode = QAction(get_str('singleClsMode'), self)
-        self.single_class_mode.setShortcut("Ctrl+Shift+S")
+        self.single_class_mode.setShortcut("Ctrl+Shift+K")  # Ctrl+Shift+S is Save As
         self.single_class_mode.setCheckable(True)
         self.single_class_mode.setChecked(settings.get(SETTING_SINGLE_CLASS, False))
         self.lastLabel = None
@@ -482,7 +491,9 @@ class MainWindow(QMainWindow, WindowMixin):
             else:
                 self.recent_files = recent_file_qstring_list = settings.get(SETTING_RECENT_FILES)
 
-        size = settings.get(SETTING_WIN_SIZE, QSize(600, 500))
+        screen = QApplication.primaryScreen().availableGeometry()
+        first_size = QSize(1280, 860).boundedTo(screen.size() * 0.9)
+        size = settings.get(SETTING_WIN_SIZE, first_size)
         position = QPoint(0, 0)
         saved_position = settings.get(SETTING_WIN_POSE, position)
         # Fix the multiple monitors issue
@@ -519,9 +530,13 @@ class MainWindow(QMainWindow, WindowMixin):
         # Populate the File menu dynamically.
         self.update_file_menu()
 
+        self.set_format({LabelFileFormat.YOLO: FORMAT_YOLO, LabelFileFormat.CREATE_ML: FORMAT_CREATEML}.get(
+            self.label_file_format, FORMAT_PASCALVOC))
+
         # Since loading the file may take some time, make sure it runs in the background.
         if self.file_path and os.path.isdir(self.file_path):
-            self.queue_event(partial(self.import_dir_images, self.file_path or ""))
+            self.queue_event(partial(self.open_dir_dialog, dir_path=self.file_path, silent=True))
+            self.file_path = None
         elif self.file_path:
             self.queue_event(partial(self.load_file, self.file_path or ""))
 
@@ -535,13 +550,9 @@ class MainWindow(QMainWindow, WindowMixin):
         self.label_coordinates = QLabel('')
         self.statusBar().addPermanentWidget(self.label_coordinates)
 
-        # Open Dir if default file
-        if self.file_path and os.path.isdir(self.file_path):
-            self.open_dir_dialog(dir_path=self.file_path, silent=True)
-
     def keyReleaseEvent(self, event):
         if event.key() == Qt.Key_Control:
-            self.canvas.set_drawing_shape_to_square(False)
+            self.canvas.set_drawing_shape_to_square(self.draw_squares_option.isChecked())
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Control:
@@ -644,6 +655,8 @@ class MainWindow(QMainWindow, WindowMixin):
         self.items_to_shapes.clear()
         self.shapes_to_items.clear()
         self.label_list.clear()
+        self.unreadable_file = None
+        self.image = QImage()
         self.file_path = None
         self.image_data = None
         self.label_file = None
@@ -699,7 +712,7 @@ class MainWindow(QMainWindow, WindowMixin):
         QMessageBox.information(self, u'Information', msg)
 
     def show_shortcuts_dialog(self):
-        self.show_tutorial_dialog(browser='default', link='https://github.com/tzutalin/labelImg#Hotkeys')
+        self.show_tutorial_dialog(browser='default', link=__website__ + '#hotkeys')
 
     def create_shape(self):
         assert self.beginner()
@@ -759,15 +772,15 @@ class MainWindow(QMainWindow, WindowMixin):
         if text is not None:
             item.setText(text)
             item.setBackground(generate_color_by_text(text))
+            self.items_to_shapes[item].fill_color = generate_color_by_text(text)
+            self.add_class(text)
             self.set_dirty()
             self.update_combo_box()
 
     # Tzutalin 20160906 : Add file list and dock to move faster
     def file_item_double_clicked(self, item=None):
-        self.cur_img_idx = self.m_img_list.index(ustr(item.text()))
-        filename = self.m_img_list[self.cur_img_idx]
-        if filename:
-            self.load_file(filename)
+        if self.leave_image():
+            self.load_file(ustr(item.text()))
 
     # Add chris
     def button_state(self, item=None):
@@ -835,8 +848,15 @@ class MainWindow(QMainWindow, WindowMixin):
         del self.items_to_shapes[item]
         self.update_combo_box()
 
-    def load_labels(self, shapes):
-        s = []
+    def load_labels(self, shapes, keep=False):
+        """Shows these boxes instead of the ones that are there, or in addition to them."""
+        if not keep:
+            self.canvas.de_select_shape()
+            self.canvas.un_highlight()
+            self.items_to_shapes.clear()
+            self.shapes_to_items.clear()
+            self.label_list.clear()
+        s = list(self.canvas.shapes) if keep else []
         for label, points, line_color, fill_color, difficult in shapes:
             shape = Shape(label=label)
             for x, y in points:
@@ -891,21 +911,30 @@ class MainWindow(QMainWindow, WindowMixin):
                         difficult=s.difficult)
 
         shapes = [format_shape(shape) for shape in self.canvas.shapes]
+
+        def keep_unreadable(path):
+            if path == self.unreadable_file and os.path.exists(path):
+                self.status('The old file is now %s' % keep_copy(path))
+                self.unreadable_file = None
+
         # Can add different annotation formats here
         try:
             if self.label_file_format == LabelFileFormat.PASCAL_VOC:
                 if annotation_file_path[-4:].lower() != ".xml":
                     annotation_file_path += XML_EXT
+                keep_unreadable(annotation_file_path)
                 self.label_file.save_pascal_voc_format(annotation_file_path, shapes, self.file_path, self.image_data,
                                                        self.line_color.getRgb(), self.fill_color.getRgb())
             elif self.label_file_format == LabelFileFormat.YOLO:
                 if annotation_file_path[-4:].lower() != ".txt":
                     annotation_file_path += TXT_EXT
+                keep_unreadable(annotation_file_path)
                 self.label_file.save_yolo_format(annotation_file_path, shapes, self.file_path, self.image_data, self.label_hist,
                                                  self.line_color.getRgb(), self.fill_color.getRgb())
             elif self.label_file_format == LabelFileFormat.CREATE_ML:
                 if annotation_file_path[-5:].lower() != ".json":
                     annotation_file_path += JSON_EXT
+                keep_unreadable(annotation_file_path)
                 self.label_file.save_create_ml_format(annotation_file_path, shapes, self.file_path, self.image_data,
                                                       self.label_hist, self.line_color.getRgb(), self.fill_color.getRgb())
             else:
@@ -913,14 +942,18 @@ class MainWindow(QMainWindow, WindowMixin):
                                      self.line_color.getRgb(), self.fill_color.getRgb())
             print('Image:{0} -> Annotation:{1}'.format(self.file_path, annotation_file_path))
             return True
-        except LabelFileError as e:
+        except (LabelFileError, OSError, ValueError) as e:
             self.error_message(u'Error saving label data', u'<b>%s</b>' % e)
             return False
 
     def copy_selected_shape(self):
-        self.add_label(self.canvas.copy_selected_shape())
+        shape = self.canvas.copy_selected_shape()
+        if shape is None:
+            return
+        self.add_label(shape)
         # fix copy and delete
         self.shape_selection_changed(True)
+        self.set_dirty()
 
     def combo_selection_changed(self, index):
         text = self.combo_box.cb.itemText(index)
@@ -933,7 +966,8 @@ class MainWindow(QMainWindow, WindowMixin):
                 self.label_list.item(i).setCheckState(2)
 
     def default_label_combo_selection_changed(self, index):
-        self.default_label=self.label_hist[index]
+        if 0 <= index < len(self.label_hist):
+            self.default_label = self.label_hist[index]
 
     def label_selection_changed(self):
         item = self.current_item()
@@ -960,7 +994,7 @@ class MainWindow(QMainWindow, WindowMixin):
 
         position MUST be in global coordinates.
         """
-        if not self.use_default_label_checkbox.isChecked():
+        if not (self.use_default_label_checkbox.isChecked() and self.default_label):
             if len(self.label_hist) > 0:
                 self.label_dialog = LabelDialog(
                     parent=self, list_item=self.label_hist)
@@ -988,11 +1022,16 @@ class MainWindow(QMainWindow, WindowMixin):
                 self.actions.editMode.setEnabled(True)
             self.set_dirty()
 
-            if text not in self.label_hist:
-                self.label_hist.append(text)
+            self.add_class(text)
         else:
             # self.canvas.undoLastLine()
             self.canvas.reset_all_lines()
+
+    def add_class(self, name):
+        """Makes a name available in the dialog and as the default label."""
+        if name and name not in self.label_hist:
+            self.label_hist.append(name)
+            self.default_label_combo_box.cb.addItem(name)
 
     def scroll_request(self, delta, orientation):
         units = - delta / (8 * 15)
@@ -1098,6 +1137,15 @@ class MainWindow(QMainWindow, WindowMixin):
             file_path = self.settings.get(SETTING_FILENAME)
         # Make sure that filePath is a regular python string, rather than QString
         file_path = ustr(file_path)
+        if not file_path:
+            return False
+        if os.path.splitext(file_path)[1].lower() in (XML_EXT, TXT_EXT, JSON_EXT):
+            image_path = self.image_of_label_file(file_path)
+            if image_path is None:
+                self.toggle_actions(False)
+                self.error_message(u'Error opening file', u"<p>There is no image with the name of <i>%s</i> next to it." % file_path)
+                return False
+            file_path = image_path
 
         # Fix bug: An  index error after select a directory when open a new file.
         unicode_file_path = ustr(file_path)
@@ -1106,41 +1154,27 @@ class MainWindow(QMainWindow, WindowMixin):
         # Highlight the file item
         if unicode_file_path and self.file_list_widget.count() > 0:
             if unicode_file_path in self.m_img_list:
-                index = self.m_img_list.index(unicode_file_path)
-                file_widget_item = self.file_list_widget.item(index)
-                file_widget_item.setSelected(True)
+                self.cur_img_idx = self.m_img_list.index(unicode_file_path)
+                self.file_list_widget.setCurrentRow(self.cur_img_idx)
             else:
                 self.file_list_widget.clear()
                 self.m_img_list.clear()
+                self.same_names.clear()
+        if not self.m_img_list:
+            self.cur_img_idx = 0
+            self.img_count = 1
 
         if unicode_file_path and os.path.exists(unicode_file_path):
-            if LabelFile.is_label_file(unicode_file_path):
-                try:
-                    self.label_file = LabelFile(unicode_file_path)
-                except LabelFileError as e:
-                    self.error_message(u'Error opening file',
-                                       (u"<p><b>%s</b></p>"
-                                        u"<p>Make sure <i>%s</i> is a valid label file.")
-                                       % (e, unicode_file_path))
-                    self.status("Error reading %s" % unicode_file_path)
-                    
-                    return False
-                self.image_data = self.label_file.image_data
-                self.line_color = QColor(*self.label_file.lineColor)
-                self.fill_color = QColor(*self.label_file.fillColor)
-                self.canvas.verified = self.label_file.verified
-            else:
-                # Load image:
-                # read data first and store for saving into label file.
-                self.image_data = read(unicode_file_path, None)
-                self.label_file = None
-                self.canvas.verified = False
+            # Load image:
+            # read data first and store for saving into label file.
+            self.image_data = read(unicode_file_path)
+            self.label_file = None
+            self.canvas.verified = False
 
-            if isinstance(self.image_data, QImage):
-                image = self.image_data
-            else:
-                image = QImage.fromData(self.image_data)
-            if image.isNull():
+            image = self.image_data
+            if image is None or image.isNull():
+                self.set_clean()
+                self.toggle_actions(False)
                 self.error_message(u'Error opening file',
                                    u"<p>Make sure <i>%s</i> is a valid image file." % unicode_file_path)
                 self.status("Error reading %s" % unicode_file_path)
@@ -1149,8 +1183,6 @@ class MainWindow(QMainWindow, WindowMixin):
             self.image = image
             self.file_path = unicode_file_path
             self.canvas.load_pixmap(QPixmap.fromImage(image))
-            if self.label_file:
-                self.load_labels(self.label_file.shapes)
             self.set_clean()
             self.canvas.setEnabled(True)
             self.adjust_scale(initial=True)
@@ -1177,35 +1209,55 @@ class MainWindow(QMainWindow, WindowMixin):
         """
         return '[{} / {}]'.format(self.cur_img_idx + 1, self.img_count)
 
-    def show_bounding_box_from_annotation_file(self, file_path):
-        if self.default_save_dir is not None:
-            basename = os.path.basename(os.path.splitext(file_path)[0])
-            xml_path = os.path.join(self.default_save_dir, basename + XML_EXT)
-            txt_path = os.path.join(self.default_save_dir, basename + TXT_EXT)
-            json_path = os.path.join(self.default_save_dir, basename + JSON_EXT)
+    def annotation_base(self, image_path):
+        """Where the annotation of an image is, without .xml, .txt or .json."""
+        base, _ = os.path.splitext(image_path)
+        if not self.default_save_dir:
+            return base
+        name = os.path.basename(base)
+        if self.dir_name and self.same_names[name] > 1:
+            # one/1.jpg and two/1.jpg would share a file and replace each other
+            relative = os.path.relpath(base, self.dir_name)
+            if not relative.startswith(os.pardir):
+                return os.path.join(self.default_save_dir, relative)
+        return os.path.join(self.default_save_dir, name)
 
-            """Annotation file priority:
-            PascalXML > YOLO
-            """
-            if os.path.isfile(xml_path):
-                self.load_pascal_xml_by_filename(xml_path)
-            elif os.path.isfile(txt_path):
-                self.load_yolo_txt_by_filename(txt_path)
-            elif os.path.isfile(json_path):
-                self.load_create_ml_json_by_filename(json_path, file_path)
+    def annotation_file(self, image_path):
+        """The annotation of an image, or None. The format in use goes first."""
+        extensions = [XML_EXT, TXT_EXT, JSON_EXT]
+        extensions.sort(key=lambda e: e != LabelFile.suffix)
+        base = self.annotation_base(image_path)
+        for extension in extensions:
+            if os.path.isfile(base + extension):
+                return base + extension
+        return None
 
-        else:
-            xml_path = os.path.splitext(file_path)[0] + XML_EXT
-            txt_path = os.path.splitext(file_path)[0] + TXT_EXT
-            json_path = os.path.splitext(file_path)[0] + JSON_EXT
+    def image_of_label_file(self, label_path):
+        base, _ = os.path.splitext(os.path.abspath(label_path))
+        for fmt in QImageReader.supportedImageFormats():
+            for extension in ('.' + fmt.data().decode('ascii').lower(), '.' + fmt.data().decode('ascii').upper()):
+                if os.path.isfile(base + extension):
+                    return base + extension
+        return None
 
-            if os.path.isfile(xml_path):
-                self.load_pascal_xml_by_filename(xml_path)
-            elif os.path.isfile(txt_path):
-                self.load_yolo_txt_by_filename(txt_path)
-            elif os.path.isfile(json_path):
-                self.load_create_ml_json_by_filename(json_path, file_path)
-            
+    def mark_labelled_images(self, rows=None):
+        """Puts a tick at the images that have an annotation."""
+        done, nothing = new_icon('done'), QIcon()
+        for row in range(len(self.m_img_list)) if rows is None else rows:
+            labelled = self.annotation_file(self.m_img_list[row]) is not None
+            self.file_list_widget.item(row).setIcon(done if labelled else nothing)
+
+    def show_bounding_box_from_annotation_file(self, file_path, keep=False):
+        """Shows the saved boxes of an image. Returns whether there are any."""
+        path = self.annotation_file(file_path)
+        if path is None:
+            return False
+        extension = os.path.splitext(path)[1]
+        if extension == XML_EXT:
+            return self.load_pascal_xml_by_filename(path, keep)
+        if extension == TXT_EXT:
+            return self.load_yolo_txt_by_filename(path, keep)
+        return self.load_create_ml_json_by_filename(path, file_path, keep)
 
     def resizeEvent(self, event):
         if self.canvas and not self.image.isNull()\
@@ -1214,7 +1266,8 @@ class MainWindow(QMainWindow, WindowMixin):
         super(MainWindow, self).resizeEvent(event)
 
     def paint_canvas(self):
-        assert not self.image.isNull(), "cannot paint null image"
+        if self.image.isNull():
+            return
         self.canvas.scale = 0.01 * self.zoom_widget.value()
         self.canvas.overlay_color = self.light_widget.color()
         self.canvas.label_font_size = int(0.02 * max(self.image.width(), self.image.height()))
@@ -1222,14 +1275,16 @@ class MainWindow(QMainWindow, WindowMixin):
         self.canvas.update()
 
     def adjust_scale(self, initial=False):
+        if self.image.isNull():
+            return
         value = self.scalers[self.FIT_WINDOW if initial else self.zoom_mode]()
         self.zoom_widget.setValue(int(100 * value))
 
     def scale_fit_window(self):
         """Figure out the size of the pixmap in order to fit the main widget."""
         e = 2.0  # So that no scrollbars are generated.
-        w1 = self.centralWidget().width() - e
-        h1 = self.centralWidget().height() - e
+        w1 = max(1.0, self.centralWidget().width() - e)
+        h1 = max(1.0, self.centralWidget().height() - e)
         a1 = w1 / h1
         # Calculate a new scale value based on the pixmap's aspect ratio.
         w2 = self.canvas.pixmap.width() - 0.0
@@ -1245,6 +1300,7 @@ class MainWindow(QMainWindow, WindowMixin):
     def closeEvent(self, event):
         if not self.may_continue():
             event.ignore()
+            return
         settings = self.settings
         # If it loads images from dir, don't load it at the beginning
         if self.dir_name is None:
@@ -1277,7 +1333,7 @@ class MainWindow(QMainWindow, WindowMixin):
         settings.save()
 
     def load_recent(self, filename):
-        if self.may_continue():
+        if self.leave_image():
             self.load_file(filename)
 
     def scan_all_images(self, folder_path):
@@ -1305,8 +1361,12 @@ class MainWindow(QMainWindow, WindowMixin):
 
         if dir_path is not None and len(dir_path) > 1:
             self.default_save_dir = dir_path
+            self.save_dir_chosen = True
+            self.mark_labelled_images()
 
-        self.show_bounding_box_from_annotation_file(self.file_path)
+            # Boxes that are not saved stay, and are saved to the new folder
+            if self.file_path and not self.dirty:
+                self.show_bounding_box_from_annotation_file(self.file_path)
 
         self.statusBar().showMessage('%s . Annotation will be saved to %s' %
                                      ('Change saved folder', self.default_save_dir))
@@ -1341,40 +1401,40 @@ class MainWindow(QMainWindow, WindowMixin):
         
 
     def open_dir_dialog(self, _value=False, dir_path=None, silent=False):
-        if not self.may_continue():
+        if not self.leave_image():
             return
 
-        default_open_dir_path = dir_path if dir_path else '.'
-        if self.last_open_dir and os.path.exists(self.last_open_dir):
-            default_open_dir_path = self.last_open_dir
+        if silent:
+            target_dir_path = dir_path
         else:
-            default_open_dir_path = os.path.dirname(self.file_path) if self.file_path else '.'
-        if silent != True:
+            if self.last_open_dir and os.path.exists(self.last_open_dir):
+                start = self.last_open_dir
+            else:
+                start = os.path.dirname(self.file_path) if self.file_path else '.'
             target_dir_path = ustr(QFileDialog.getExistingDirectory(self,
-                                                                    '%s - Open Directory' % __appname__, default_open_dir_path,
+                                                                    '%s - Open Directory' % __appname__, start,
                                                                     QFileDialog.ShowDirsOnly | QFileDialog.DontResolveSymlinks))
-        else:
-            target_dir_path = ustr(default_open_dir_path)
-        self.last_open_dir = target_dir_path
+        if not target_dir_path:
+            return
+        target_dir_path = os.path.abspath(target_dir_path)
+        if not self.save_dir_chosen:
+            self.default_save_dir = target_dir_path
         self.import_dir_images(target_dir_path)
-        self.default_save_dir = target_dir_path
-        if self.file_path:
-            self.show_bounding_box_from_annotation_file(file_path=self.file_path)
 
     def import_dir_images(self, dir_path):
-        if not self.may_continue() or not dir_path:
-            return
-
         self.last_open_dir = dir_path
         self.dir_name = dir_path
-        self.file_path = None
-        self.file_list_widget.clear()
+        self.show_no_image()
         self.m_img_list = self.scan_all_images(dir_path)
         self.img_count = len(self.m_img_list)
-        self.open_next_image()
-        for imgPath in self.m_img_list:
-            item = QListWidgetItem(imgPath)
-            self.file_list_widget.addItem(item)
+        self.same_names = Counter(os.path.splitext(os.path.basename(p))[0] for p in self.m_img_list)
+        self.file_list_widget.clear()
+        self.file_list_widget.addItems(self.m_img_list)
+        self.mark_labelled_images()
+        if self.m_img_list:
+            self.load_file(self.m_img_list[0])
+        else:
+            self.status('There are no images in %s' % dir_path)
 
     def verify_image(self, _value=False):
         # Proceeding next image without dialog if having any label
@@ -1394,83 +1454,48 @@ class MainWindow(QMainWindow, WindowMixin):
             self.paint_canvas()
             self.save_file()
 
-    def open_prev_image(self, _value=False):
-        # Proceeding prev image without dialog if having any label
-        if self.auto_saving.isChecked():
-            if self.default_save_dir is not None:
-                if self.dirty is True:
-                    self.save_file()
-            else:
+    def leave_image(self):
+        """Saves or asks when there are changes. Returns False to stay here."""
+        if self.dirty and self.auto_saving.isChecked():
+            if self.default_save_dir is None:
                 self.change_save_dir_dialog()
-                return
+            if self.default_save_dir is not None:
+                self.save_file()
+        return self.may_continue()
 
-        if not self.may_continue():
-            return
+    def go_to(self, index):
+        if 0 <= index < len(self.m_img_list) and self.leave_image():
+            self.load_file(self.m_img_list[index])
 
-        if self.img_count <= 0:
-            return
-
-        if self.file_path is None:
-            return
-
-        if self.cur_img_idx - 1 >= 0:
-            self.cur_img_idx -= 1
-            filename = self.m_img_list[self.cur_img_idx]
-            if filename:
-                self.load_file(filename)
+    def open_prev_image(self, _value=False):
+        self.go_to(self.cur_img_idx - 1)
 
     def open_next_image(self, _value=False):
-        # Proceeding next image without dialog if having any label
-        if self.auto_saving.isChecked():
-            if self.default_save_dir is not None:
-                if self.dirty is True:
-                    self.save_file()
-            else:
-                self.change_save_dir_dialog()
-                return
-
-        if not self.may_continue():
-            return
-
-        if self.img_count <= 0:
-            return
-        
-        if not self.m_img_list:
-            return
-
-        filename = None
-        if self.file_path is None:
-            filename = self.m_img_list[0]
-            self.cur_img_idx = 0
-        else:
-            if self.cur_img_idx + 1 < self.img_count:
-                self.cur_img_idx += 1
-                filename = self.m_img_list[self.cur_img_idx]
-
-        if filename:
-            self.load_file(filename)
+        self.go_to(self.cur_img_idx + 1)
 
     def open_file(self, _value=False):
-        if not self.may_continue():
+        if not self.leave_image():
             return
         path = os.path.dirname(ustr(self.file_path)) if self.file_path else '.'
         formats = ['*.%s' % fmt.data().decode("ascii").lower() for fmt in QImageReader.supportedImageFormats()]
-        filters = "Image & Label files (%s)" % ' '.join(formats + ['*%s' % LabelFile.suffix])
+        filters = "Image & Label files (%s)" % ' '.join(formats + ['*' + XML_EXT, '*' + TXT_EXT, '*' + JSON_EXT])
         filename,_ = QFileDialog.getOpenFileName(self, '%s - Choose Image or Label file' % __appname__, path, filters)
         if filename:
             if isinstance(filename, (tuple, list)):
                 filename = filename[0]
-            self.cur_img_idx = 0
-            self.img_count = 1
             self.load_file(filename)
 
     def save_file(self, _value=False):
-        if self.default_save_dir is not None and len(ustr(self.default_save_dir)):
-            if self.file_path:
-                image_file_name = os.path.basename(self.file_path)
-                saved_file_name = os.path.splitext(image_file_name)[0]
-                saved_path = os.path.join(ustr(self.default_save_dir), saved_file_name)
-                self._save_file(saved_path)
+        if not self.file_path:
+            return
+        if self.default_save_dir:
+            saved_path = self.annotation_base(self.file_path)
+            try:
+                os.makedirs(os.path.dirname(saved_path), exist_ok=True)
+            except OSError as e:
+                self.error_message(u'Error saving label data', u'<b>%s</b>' % e)
+                return
+            self._save_file(saved_path)
         else:
             image_file_dir = os.path.dirname(self.file_path)
             image_file_name = os.path.basename(self.file_path)
@@ -1504,37 +1529,64 @@ class MainWindow(QMainWindow, WindowMixin):
     def _save_file(self, annotation_file_path):
         if annotation_file_path and self.save_labels(annotation_file_path):
             self.set_clean()
+            if self.file_path in self.m_img_list:
+                self.mark_labelled_images([self.m_img_list.index(self.file_path)])
             self.statusBar().showMessage('Saved to  %s' % annotation_file_path)
             self.statusBar().show()
 
     def close_file(self, _value=False):
         if not self.may_continue():
             return
+        self.show_no_image()
+
+    def show_no_image(self):
         self.reset_state()
         self.set_clean()
         self.toggle_actions(False)
         self.canvas.setEnabled(False)
         self.actions.saveAs.setEnabled(False)
 
-    def delete_image(self):
+    def delete_image(self, _value=False):
         delete_path = self.file_path
-        if delete_path is not None:
-            idx = self.cur_img_idx
-            if os.path.exists(delete_path):
-                os.remove(delete_path)
-            self.import_dir_images(self.last_open_dir)
-            if self.img_count > 0:
-                self.cur_img_idx = min(idx, self.img_count - 1)
-                filename = self.m_img_list[self.cur_img_idx]
-                self.load_file(filename)
-            else:
-                self.close_file()
+        if delete_path is None:
+            return
+        name = os.path.basename(delete_path)
+
+        def sure(question):
+            return QMessageBox.question(self, u'Delete image', question,
+                                        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+        if not sure('Move %s to the trash?' % name):
+            return
+        if os.path.exists(delete_path):
+            trashed = QFile.moveToTrash(delete_path)
+            if not (trashed[0] if isinstance(trashed, tuple) else trashed):
+                if not sure('%s cannot be moved to the trash. Delete it for ever?' % name):
+                    return
+                try:
+                    os.remove(delete_path)
+                except OSError as e:
+                    self.error_message(u'Error deleting the image', u'<b>%s</b>' % e)
+                    return
+        self.set_clean()
+        if delete_path not in self.m_img_list:
+            self.show_no_image()
+            return
+        index = self.m_img_list.index(delete_path)
+        del self.m_img_list[index]
+        self.file_list_widget.takeItem(index)
+        self.img_count = len(self.m_img_list)
+        if self.m_img_list:
+            self.load_file(self.m_img_list[min(index, self.img_count - 1)])
+        else:
+            self.show_no_image()
 
     def reset_all(self):
         self.settings.reset()
         self.close()
-        process = QProcess()
-        process.startDetached(os.path.abspath(__file__))
+        # In the .exe, sys.executable is the program itself
+        arguments = [] if getattr(sys, 'frozen', False) else [os.path.abspath(__file__)]
+        QProcess.startDetached(sys.executable, arguments)
 
     def may_continue(self):
         if not self.dirty:
@@ -1545,7 +1597,7 @@ class MainWindow(QMainWindow, WindowMixin):
                 return True
             elif discard_changes == QMessageBox.Yes:
                 self.save_file()
-                return True
+                return not self.dirty  # the save dialog can be cancelled, and saving can fail
             else:
                 return False
 
@@ -1572,7 +1624,10 @@ class MainWindow(QMainWindow, WindowMixin):
             self.set_dirty()
 
     def delete_selected_shape(self):
-        self.remove_label(self.canvas.delete_selected())
+        shape = self.canvas.delete_selected()
+        if shape is None:
+            return
+        self.remove_label(shape)
         self.set_dirty()
         if self.no_shapes():
             for action in self.actions.onShapesPresent:
@@ -1607,59 +1662,44 @@ class MainWindow(QMainWindow, WindowMixin):
         self.set_dirty()
 
     def load_predefined_classes(self, predef_classes_file):
-        if os.path.exists(predef_classes_file) is True:
-            with codecs.open(predef_classes_file, 'r', 'utf8') as f:
-                for line in f:
-                    line = line.strip()
-                    if self.label_hist is None:
-                        self.label_hist = [line]
-                    else:
-                        self.label_hist.append(line)
+        if predef_classes_file and os.path.isfile(predef_classes_file):
+            self.label_hist.extend(read_classes(predef_classes_file))
 
-    def load_pascal_xml_by_filename(self, xml_path):
-        if self.file_path is None:
+    def load_annotation(self, path, save_format, read_file, keep):
+        if self.file_path is None or not path or not os.path.isfile(path):
+            return False
+        self.set_format(save_format)
+        try:
+            reader = read_file()
+        except Exception as e:  # these files come from many other programs
+            traceback.print_exc()
+            self.unreadable_file = path
+            self.error_message(u'Error opening the annotation',
+                               u'<p><i>%s</i></p><p>%s</p><p>The file is not changed. If you save, it is kept as .bak.</p>' % (path, e))
+            return False
+        self.load_labels(reader.get_shapes(), keep)
+        if not keep:
+            self.canvas.verified = reader.verified
+        for name in getattr(reader, 'classes', ()):
+            self.add_class(name)
+        return True
+
+    def load_pascal_xml_by_filename(self, xml_path, keep=False):
+        return self.load_annotation(xml_path, FORMAT_PASCALVOC, lambda: PascalVocReader(xml_path), keep)
+
+    def load_yolo_txt_by_filename(self, txt_path, keep=False):
+        return self.load_annotation(txt_path, FORMAT_YOLO,
+                                    lambda: YoloReader(txt_path, self.image, default_classes=self.label_hist), keep)
+
+    def load_create_ml_json_by_filename(self, json_path, file_path, keep=False):
+        return self.load_annotation(json_path, FORMAT_CREATEML, lambda: CreateMLReader(json_path, file_path), keep)
+
+    def copy_previous_bounding_boxes(self, _value=False):
+        if self.file_path not in self.m_img_list:
             return
-        if os.path.isfile(xml_path) is False:
-            return
-
-        self.set_format(FORMAT_PASCALVOC)
-
-        t_voc_parse_reader = PascalVocReader(xml_path)
-        shapes = t_voc_parse_reader.get_shapes()
-        self.load_labels(shapes)
-        self.canvas.verified = t_voc_parse_reader.verified
-
-    def load_yolo_txt_by_filename(self, txt_path):
-        if self.file_path is None:
-            return
-        if os.path.isfile(txt_path) is False:
-            return
-
-        self.set_format(FORMAT_YOLO)
-        t_yolo_parse_reader = YoloReader(txt_path, self.image)
-        shapes = t_yolo_parse_reader.get_shapes()
-        print(shapes)
-        self.load_labels(shapes)
-        self.canvas.verified = t_yolo_parse_reader.verified
-
-    def load_create_ml_json_by_filename(self, json_path, file_path):
-        if self.file_path is None:
-            return
-        if os.path.isfile(json_path) is False:
-            return
-
-        self.set_format(FORMAT_CREATEML)
-
-        create_ml_parse_reader = CreateMLReader(json_path, file_path)
-        shapes = create_ml_parse_reader.get_shapes()
-        self.load_labels(shapes)
-        self.canvas.verified = create_ml_parse_reader.verified
-
-    def copy_previous_bounding_boxes(self):
         current_index = self.m_img_list.index(self.file_path)
-        if current_index - 1 >= 0:
-            prev_file_path = self.m_img_list[current_index - 1]
-            self.show_bounding_box_from_annotation_file(prev_file_path)
+        if current_index > 0 and self.show_bounding_box_from_annotation_file(self.m_img_list[current_index - 1], keep=True):
+            self.set_dirty()
             self.save_file()
 
     def toggle_paint_labels_option(self):
@@ -1682,6 +1722,35 @@ def read(filename, default=None):
         return default
 
 
+shown_errors = set()
+
+
+def show_error(kind, value, tb):
+    """Without this, PyQt ends the program at the first error, and the boxes are lost."""
+    if issubclass(kind, KeyboardInterrupt):
+        sys.__excepthook__(kind, value, tb)
+        return
+    text = ''.join(traceback.format_exception(kind, value, tb))
+    print(text)
+    if text in shown_errors:  # painting repeats the same error many times
+        return
+    shown_errors.add(text)
+    box = QMessageBox(QMessageBox.Critical, __appname__,
+                      'Something went wrong. Your boxes are still here: save them, then start again.')
+    box.setInformativeText('Please report it: %s/issues' % __website__)
+    box.setDetailedText(text)
+    box.exec_()
+
+
+def default_class_file():
+    if getattr(sys, 'frozen', False):
+        # Next to the .exe, where people can edit it
+        beside = os.path.join(os.path.dirname(sys.executable), "data", "predefined_classes.txt")
+        if os.path.isfile(beside):
+            return beside
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "predefined_classes.txt")
+
+
 def get_main_app(argv=None):
     """
     Standard boilerplate Qt application code.
@@ -1689,14 +1758,14 @@ def get_main_app(argv=None):
     """
     if not argv:
         argv = []
-    app = QApplication(argv)
+    app = QApplication.instance() or QApplication(argv)
     app.setApplicationName(__appname__)
     app.setWindowIcon(new_icon("app"))
     # Tzutalin 201705+: Accept extra agruments to change predefined class file
     argparser = argparse.ArgumentParser()
     argparser.add_argument("image_dir", nargs="?")
     argparser.add_argument("class_file",
-                           default=os.path.join(os.path.dirname(__file__), "data", "predefined_classes.txt"),
+                           default=default_class_file(),
                            nargs="?")
     argparser.add_argument("save_dir", nargs="?")
     args = argparser.parse_args(argv[1:])
@@ -1715,6 +1784,7 @@ def get_main_app(argv=None):
 
 def main():
     """construct main app and run it"""
+    sys.excepthook = show_error
     app, _win = get_main_app(sys.argv)
     return app.exec_()
 

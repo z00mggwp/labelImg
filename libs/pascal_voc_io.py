@@ -4,8 +4,8 @@ import sys
 from xml.etree import ElementTree
 from xml.etree.ElementTree import Element, SubElement
 from lxml import etree
-import codecs
 from libs.constants import DEFAULT_ENCODING
+from libs.files import write_text
 from libs.ustr import ustr
 
 
@@ -112,16 +112,9 @@ class PascalVocWriter:
     def save(self, target_file=None):
         root = self.gen_xml()
         self.append_objects(root)
-        out_file = None
         if target_file is None:
-            out_file = codecs.open(
-                self.filename + XML_EXT, 'w', encoding=ENCODE_METHOD)
-        else:
-            out_file = codecs.open(target_file, 'w', encoding=ENCODE_METHOD)
-
-        prettify_result = self.prettify(root)
-        out_file.write(prettify_result.decode('utf8'))
-        out_file.close()
+            target_file = self.filename + XML_EXT
+        write_text(target_file, self.prettify(root).decode('utf8'))
 
 
 class PascalVocReader:
@@ -132,10 +125,7 @@ class PascalVocReader:
         self.shapes = []
         self.file_path = file_path
         self.verified = False
-        try:
-            self.parse_xml()
-        except:
-            pass
+        self.parse_xml()
 
     def get_shapes(self):
         return self.shapes
@@ -149,10 +139,8 @@ class PascalVocReader:
         self.shapes.append((label, points, None, None, difficult))
 
     def parse_xml(self):
-        assert self.file_path.endswith(XML_EXT), "Unsupported file format"
         parser = etree.XMLParser(encoding=ENCODE_METHOD)
         xml_tree = ElementTree.parse(self.file_path, parser=parser).getroot()
-        filename = xml_tree.find('filename').text
         try:
             verified = xml_tree.attrib['verified']
             if verified == 'yes':
@@ -162,7 +150,7 @@ class PascalVocReader:
 
         for object_iter in xml_tree.findall('object'):
             bnd_box = object_iter.find("bndbox")
-            label = object_iter.find('name').text
+            label = object_iter.find('name').text or ''
             # Add chris
             difficult = False
             if object_iter.find('difficult') is not None:

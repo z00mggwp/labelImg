@@ -61,7 +61,7 @@ def add_actions(widget, actions):
 
 
 def label_validator():
-    return QRegExpValidator(QRegExp(r'^[^ \t].+'), None)
+    return QRegExpValidator(QRegExp(r'^[^ \t].*'), None)
 
 
 class Struct(object):

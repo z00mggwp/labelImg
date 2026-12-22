@@ -26,9 +26,6 @@ qt5py3:
 clean:
 	rm -rf ~/.labelImgSettings.pkl *.pyc dist labelImg.egg-info __pycache__ build
 
-pip_upload:
-	python3 setup.py upload
-
 long_description:
 	restview --long-description
 

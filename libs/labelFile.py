@@ -101,12 +101,10 @@ class LabelFile(object):
         writer.verified = self.verified
 
         for shape in shapes:
-            points = shape['points']
-            label = shape['label']
-            # Add Chris
-            difficult = int(shape['difficult'])
-            bnd_box = LabelFile.convert_points_to_bnd_box(points)
-            writer.add_bnd_box(bnd_box[0], bnd_box[1], bnd_box[2], bnd_box[3], label, difficult)
+            # Not convert_points_to_bnd_box: whole pixels that start at 1 are for Pascal VOC
+            xs = [p[0] for p in shape['points']]
+            ys = [p[1] for p in shape['points']]
+            writer.add_bnd_box(min(xs), min(ys), max(xs), max(ys), shape['label'], int(shape['difficult']))
 
         writer.save(target_file=filename, class_list=class_list)
         return
