@@ -1,6 +1,11 @@
 History
 =======
 
+Unreleased
+----------
+
+* Does not install PyQt5 5.15.12 (2026-12-22), with which the program ends at the start because it does not find its Qt platform plugin
+
 1.9.0 (2026-12-22)
 ------------------
 

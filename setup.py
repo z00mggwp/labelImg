@@ -39,7 +39,7 @@ setup(
     packages=find_packages(include=['libs']) + ['labelImg'],
     package_data={'labelImg': ['data/predefined_classes.txt']},
     entry_points={'console_scripts': ['labelImg=labelImg.labelImg:main']},
-    install_requires=['pyqt5>=5.15', 'lxml'],
+    install_requires=['pyqt5>=5.15,!=5.15.12', 'lxml'],
     license="MIT",
     zip_safe=False,
     keywords='labelImg labelTool development annotation deeplearning',

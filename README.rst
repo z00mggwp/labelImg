@@ -53,7 +53,7 @@ From source
 
     git clone https://github.com/z00mggwp/labelImg
     cd labelImg
-    pip install pyqt5 lxml
+    pip install "pyqt5!=5.15.12" lxml
     python labelImg.py
 
 After a change in ``resources``, run ``make qt5py3``. The tests: ``python -m unittest discover tests``.
